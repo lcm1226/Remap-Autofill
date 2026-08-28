@@ -1,5 +1,11 @@
 const SETTINGS_KEY = "remapKeyAdvancedAutoFillSettings";
 const DRAFT_KEY = "remapKeyAdvancedAutoFillDraft";
+const MAX_VISIBLE_RULES = 3;
+const systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
+let popupThemeSource = "system";
+
+applyPopupTheme(getSystemTheme(), "system");
+systemThemeQuery.addEventListener?.("change", handleSystemThemeChange);
 
 const state = {
   activeTab: null,
@@ -11,26 +17,45 @@ const state = {
   }
 };
 
-const activeTabUrl = document.querySelector("#active-tab-url");
-const draftCard = document.querySelector("#draft-card");
-const draftDescriptor = document.querySelector("#draft-descriptor");
-const draftSelector = document.querySelector("#draft-selector");
-const status = document.querySelector("#status");
-const autofillList = document.querySelector("#autofill-list");
-const keyRemapList = document.querySelector("#key-remap-list");
+const elements = {
+  activeTabHost: document.querySelector("#active-tab-host"),
+  activeTabSupport: document.querySelector("#active-tab-support"),
+  activeTabUrl: document.querySelector("#active-tab-url"),
+  applyIdentityNow: document.querySelector("#apply-identity-now"),
+  applyNow: document.querySelector("#apply-now"),
+  connectionStatus: document.querySelector("#connection-status"),
+  currentTabView: document.querySelector("#current-tab-view"),
+  draftCard: document.querySelector("#draft-card"),
+  draftDescriptor: document.querySelector("#draft-descriptor"),
+  draftSelector: document.querySelector("#draft-selector"),
+  identityActiveProfile: document.querySelector("#identity-active-profile"),
+  identityProfileCount: document.querySelector("#identity-profile-count"),
+  identityProfileMeta: document.querySelector("#identity-profile-meta"),
+  identityProfileName: document.querySelector("#identity-profile-name"),
+  identitySummaryCount: document.querySelector("#identity-summary-count"),
+  identitySummaryName: document.querySelector("#identity-summary-name"),
+  identityView: document.querySelector("#identity-view"),
+  matchingCount: document.querySelector("#matching-count"),
+  matchingRuleList: document.querySelector("#matching-rule-list"),
+  matchingRuleNote: document.querySelector("#matching-rule-note"),
+  startPicker: document.querySelector("#start-picker"),
+  status: document.querySelector("#status"),
+  tabCurrent: document.querySelector("#tab-current"),
+  tabIdentity: document.querySelector("#tab-identity")
+};
 
+elements.tabCurrent.addEventListener("click", () => selectView("current"));
+elements.tabIdentity.addEventListener("click", () => selectView("identity"));
+document.querySelector("#open-identity-tab").addEventListener("click", () => selectView("identity"));
 document.querySelector("#start-picker").addEventListener("click", handleStartPicker);
 document.querySelector("#apply-now").addEventListener("click", handleApplyNow);
+document.querySelector("#continue-draft").addEventListener("click", openOptionsPage);
 document.querySelector("#clear-draft").addEventListener("click", handleClearDraft);
-document.querySelector("#open-options").addEventListener("click", () => chrome.runtime.openOptionsPage());
-document.querySelector("#add-gmail-preset").addEventListener("click", handleAddGmailPreset);
-document.querySelector("#autofill-form").addEventListener("submit", handleSaveAutofillRule);
-document.querySelector("#key-remap-form").addEventListener("submit", handleSaveKeyRemapRule);
-document.querySelector("#identity-active-profile").addEventListener("change", handleIdentityProfileChange);
-document.querySelector("#apply-identity-now").addEventListener("click", handleApplyIdentityNow);
-document.querySelector("#manage-identity").addEventListener("click", () => chrome.runtime.openOptionsPage());
-autofillList.addEventListener("click", handleRuleListClick);
-keyRemapList.addEventListener("click", handleRuleListClick);
+document.querySelector("#open-options").addEventListener("click", openOptionsPage);
+document.querySelector("#manage-identity").addEventListener("click", openOptionsPage);
+elements.identityActiveProfile.addEventListener("change", handleIdentityProfileChange);
+elements.applyIdentityNow.addEventListener("click", handleApplyIdentityNow);
+elements.matchingRuleList.addEventListener("click", handleMatchingRuleClick);
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.type === "DRAFT_UPDATED") {
@@ -42,6 +67,7 @@ init().catch((error) => setStatus(error.message, true));
 
 async function init() {
   await loadState();
+  await resolvePopupTheme();
   render();
 }
 
@@ -56,6 +82,7 @@ async function loadState() {
   state.activeTab = tabs[0] || null;
   state.settings = normalizeSettings(synced[SETTINGS_KEY]);
   state.draft = local[DRAFT_KEY] || null;
+
   if (identityResponse?.ok) {
     state.identity = {
       config: identityResponse.config,
@@ -64,45 +91,253 @@ async function loadState() {
   }
 }
 
+async function resolvePopupTheme() {
+  if (state.activeTab?.id && isSupportedPage(state.activeTab.url)) {
+    try {
+      const response = await chrome.tabs.sendMessage(state.activeTab.id, { type: "GET_PAGE_THEME" });
+      const pageTheme = normalizeTheme(response?.theme);
+
+      if (response?.ok && pageTheme) {
+        applyPopupTheme(pageTheme, response.source || "page");
+        return;
+      }
+    } catch (error) {
+      // A tab opened before the extension was reloaded may not have the content script yet.
+    }
+  }
+
+  applyPopupTheme(getSystemTheme(), "system");
+}
+
+function handleSystemThemeChange() {
+  if (popupThemeSource === "system") {
+    applyPopupTheme(getSystemTheme(), "system");
+  }
+}
+
+function applyPopupTheme(theme, source) {
+  const resolvedTheme = normalizeTheme(theme) || getSystemTheme();
+  popupThemeSource = source || "system";
+  document.documentElement.dataset.theme = resolvedTheme;
+  document.documentElement.dataset.themeSource = popupThemeSource;
+}
+
+function getSystemTheme() {
+  return systemThemeQuery.matches ? "dark" : "light";
+}
+
+function normalizeTheme(value) {
+  return value === "dark" || value === "light" ? value : null;
+}
+
 function render() {
-  const pageUrl = state.activeTab?.url || "일반 웹페이지에서 사용하세요.";
-  activeTabUrl.textContent = pageUrl;
+  renderActiveTab();
   renderDraft();
-  renderIdentityQuickActions();
-  prefillForms();
-  renderAutofillList();
-  renderKeyRemapList();
+  renderMatchingRules();
+  renderIdentity();
 }
 
-function renderIdentityQuickActions() {
-  const { config, profiles } = state.identity;
-  const select = document.querySelector("#identity-active-profile");
-  select.innerHTML = profiles.length
-    ? profiles.map((profile) => {
-      return `<option value="${escapeHtml(profile.id)}">${escapeHtml(profile.label || profile.name)}</option>`;
-    }).join("")
-    : '<option value="">저장된 정보 없음</option>';
-  select.value = config.activeProfileId || "";
-  document.querySelector("#apply-identity-now").disabled = !config.activeProfileId;
+function renderActiveTab() {
+  const url = state.activeTab?.url || "";
+  const supported = isSupportedPage(url);
+  let host = "열린 탭 없음";
+
+  if (url) {
+    try {
+      host = new URL(url).hostname || "현재 탭";
+    } catch (error) {
+      host = "지원하지 않는 페이지";
+    }
+  }
+
+  elements.activeTabHost.textContent = host;
+  elements.activeTabUrl.textContent = url || "일반 웹페이지를 연 뒤 다시 시도하세요.";
+  elements.activeTabSupport.textContent = supported ? "규칙 가능" : "사용 불가";
+  elements.activeTabSupport.className = supported ? "status-chip" : "status-chip danger";
+  elements.connectionStatus.textContent = supported ? "연결됨" : "연결 안 됨";
+  elements.connectionStatus.className = supported ? "status-chip" : "status-chip neutral";
+  elements.startPicker.disabled = !supported;
+  elements.applyNow.disabled = !supported;
 }
 
-async function handleIdentityProfileChange(event) {
-  const response = await chrome.runtime.sendMessage({
-    type: "IDENTITY_SELECT_PROFILE",
-    id: event.target.value
-  });
-
-  if (!response?.ok) {
-    setStatus(response?.error || "저장된 본인인증 정보를 선택하지 못했습니다.", true);
+function renderDraft() {
+  if (!state.draft) {
+    elements.draftCard.classList.add("hidden");
     return;
   }
 
-  state.identity = {
-    config: response.config,
-    profiles: response.profiles
-  };
-  renderIdentityQuickActions();
-  setStatus("사용할 본인인증 정보를 변경했습니다.");
+  elements.draftCard.classList.remove("hidden");
+  elements.draftDescriptor.textContent = state.draft.descriptor || "선택한 필드";
+  elements.draftSelector.textContent = state.draft.selector || "선택자 없음";
+}
+
+function renderMatchingRules() {
+  const pageUrl = state.activeTab?.url || "";
+  const autofillRules = state.settings.autofillRules
+    .filter((rule) => matchesUrlPattern(rule.urlPattern, pageUrl))
+    .map((rule) => ({ ...rule, ruleType: "autofill" }));
+  const keyRemapRules = state.settings.keyRemapRules
+    .filter((rule) => matchesUrlPattern(rule.urlPattern, pageUrl))
+    .map((rule) => ({ ...rule, ruleType: "key-remap" }));
+  const rules = [...autofillRules, ...keyRemapRules];
+
+  elements.matchingCount.textContent = String(rules.length) + "개";
+
+  if (!rules.length) {
+    elements.matchingRuleList.className = "rule-list empty-state";
+    elements.matchingRuleList.textContent = "현재 주소와 일치하는 저장 규칙이 없습니다.";
+    elements.matchingRuleNote.textContent = "필드 선택으로 새 자동입력 규칙을 만들 수 있습니다.";
+    return;
+  }
+
+  elements.matchingRuleList.className = "rule-list";
+  elements.matchingRuleList.innerHTML = rules.slice(0, MAX_VISIBLE_RULES).map(renderRuleItem).join("");
+  const remaining = rules.length - MAX_VISIBLE_RULES;
+  elements.matchingRuleNote.textContent = remaining > 0
+    ? "나머지 " + remaining + "개 규칙은 전체 관리자에서 확인할 수 있습니다."
+    : "주소 패턴과 일치하는 저장 규칙만 표시합니다.";
+}
+
+function renderRuleItem(rule) {
+  const enabled = rule.enabled !== false;
+  const title = rule.label || rule.descriptor || (rule.ruleType === "autofill" ? rule.selector : rule.fromKey + " → " + rule.toKey);
+  const details = rule.ruleType === "autofill"
+    ? "자동입력 · " + (rule.autoApply === false ? "직접 적용" : "바로 적용")
+    : "키 바꾸기 · " + rule.fromKey + " → " + rule.toKey;
+  const stateLabel = enabled ? "켜짐" : "꺼짐";
+
+  return "<article class=\"rule-item" + (enabled ? " active" : "") + "\">"
+    + "<div class=\"rule-copy\">"
+    + "<strong>" + escapeHtml(title) + "</strong>"
+    + "<span class=\"rule-meta\">" + escapeHtml(details) + " · " + stateLabel + "</span>"
+    + "</div>"
+    + "<button class=\"ghost compact\" data-manage-rule type=\"button\">관리</button>"
+    + "</article>";
+}
+
+function renderIdentity() {
+  const { config, profiles } = state.identity;
+  const orderedProfiles = IdentityAutofillCore.orderProfilesForDisplay(profiles, config.activeProfileId);
+  const activeProfile = orderedProfiles.find((profile) => profile.id === config.activeProfileId) || null;
+
+  elements.identityActiveProfile.innerHTML = orderedProfiles.length
+    ? orderedProfiles.map((profile) => {
+      const label = escapeHtml(profile.label || profile.name);
+      return "<option value=\"" + escapeHtml(profile.id) + "\">" + label + "</option>";
+    }).join("")
+    : "<option value=\"\">저장된 정보 없음</option>";
+  elements.identityActiveProfile.value = activeProfile?.id || "";
+  elements.identityProfileCount.textContent = String(profiles.length) + "개";
+  elements.identitySummaryName.textContent = activeProfile?.label || activeProfile?.name || "저장된 정보 없음";
+  elements.identitySummaryCount.textContent = "자동 입력에 사용 · 저장 " + profiles.length + "개";
+  elements.identityProfileName.textContent = activeProfile?.label || activeProfile?.name || "저장된 정보 없음";
+  elements.identityProfileMeta.textContent = activeProfile
+    ? getIdentityProfileMeta(activeProfile)
+    : "전체 관리자에서 본인인증 정보를 먼저 저장하세요.";
+  elements.applyIdentityNow.disabled = !activeProfile || !isSupportedPage(state.activeTab?.url);
+}
+
+function getIdentityProfileMeta(profile) {
+  const method = profile.authMethod === "PASS" ? "PASS 앱" : "SMS";
+  return IdentityAutofillCore.maskPhone(profile.phone)
+    + " · " + IdentityAutofillCore.maskBirth(profile.birth)
+    + " · " + formatCarrier(profile.carrier)
+    + " · " + method;
+}
+
+function selectView(view) {
+  const showIdentity = view === "identity";
+  elements.currentTabView.classList.toggle("hidden", showIdentity);
+  elements.identityView.classList.toggle("hidden", !showIdentity);
+  elements.tabCurrent.classList.toggle("is-active", !showIdentity);
+  elements.tabIdentity.classList.toggle("is-active", showIdentity);
+  elements.tabCurrent.setAttribute("aria-selected", String(!showIdentity));
+  elements.tabIdentity.setAttribute("aria-selected", String(showIdentity));
+}
+
+async function handleStartPicker() {
+  setButtonBusy(elements.startPicker, true);
+
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "START_PICKER" });
+
+    if (!result?.ok) {
+      setStatus(result?.error || "필드 선택을 시작하지 못했습니다.", true);
+      return;
+    }
+
+    setStatus("페이지에서 자동 입력할 필드를 클릭하세요.");
+    window.setTimeout(() => window.close(), 450);
+  } catch (error) {
+    setStatus("필드 선택을 시작하지 못했습니다.", true);
+  } finally {
+    setButtonBusy(elements.startPicker, false);
+  }
+}
+
+async function handleApplyNow() {
+  if (!state.activeTab?.id) {
+    setStatus("활성 탭을 찾지 못했습니다.", true);
+    return;
+  }
+
+  setButtonBusy(elements.applyNow, true);
+
+  try {
+    const response = await chrome.tabs.sendMessage(state.activeTab.id, { type: "APPLY_AUTOFILL_NOW" });
+    const appliedCount = response?.result?.applied?.length || 0;
+    setStatus(appliedCount > 0
+      ? String(appliedCount) + "개 필드에 값을 넣었습니다."
+      : "현재 페이지에서 적용할 빈 필드를 찾지 못했습니다.");
+  } catch (error) {
+    setStatus("페이지에 연결하지 못했습니다. 탭을 새로고침한 뒤 다시 시도하세요.", true);
+  } finally {
+    setButtonBusy(elements.applyNow, false);
+  }
+}
+
+async function handleClearDraft() {
+  try {
+    const response = await chrome.runtime.sendMessage({ type: "CLEAR_DRAFT" });
+
+    if (!response?.ok) {
+      setStatus(response?.error || "선택한 필드를 비우지 못했습니다.", true);
+      return;
+    }
+
+    state.draft = null;
+    renderDraft();
+    setStatus("선택한 필드를 비웠습니다.");
+  } catch (error) {
+    setStatus("선택한 필드를 비우지 못했습니다.", true);
+  }
+}
+
+async function handleIdentityProfileChange(event) {
+  if (!event.target.value) {
+    return;
+  }
+
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: "IDENTITY_SELECT_PROFILE",
+      id: event.target.value
+    });
+
+    if (!response?.ok) {
+      setStatus(response?.error || "사용할 본인인증 정보를 선택하지 못했습니다.", true);
+      return;
+    }
+
+    state.identity = {
+      config: response.config,
+      profiles: response.profiles
+    };
+    renderIdentity();
+    setStatus("자동 입력에 사용할 본인인증 정보를 변경했습니다.");
+  } catch (error) {
+    setStatus("사용할 본인인증 정보를 선택하지 못했습니다.", true);
+  }
 }
 
 async function handleApplyIdentityNow() {
@@ -110,6 +345,8 @@ async function handleApplyIdentityNow() {
     setStatus("활성 탭을 찾지 못했습니다.", true);
     return;
   }
+
+  setButtonBusy(elements.applyIdentityNow, true);
 
   try {
     const response = await chrome.tabs.sendMessage(state.activeTab.id, { type: "IDENTITY_APPLY_NOW" });
@@ -120,241 +357,34 @@ async function handleApplyIdentityNow() {
     }
 
     const count = response.result?.applied?.length || 0;
-    setStatus(count > 0 ? `${count}개 종류의 본인인증 정보를 채웠습니다.` : "현재 인증창에서 채울 수 있는 빈 입력란을 찾지 못했습니다.");
+    setStatus(count > 0
+      ? String(count) + "개 종류의 본인인증 정보를 채웠습니다."
+      : "현재 인증창에서 채울 수 있는 빈 입력란을 찾지 못했습니다.");
   } catch (error) {
-    setStatus("휴대폰 본인인증 창에서만 사용할 수 있습니다.", true);
+    setStatus("지원하는 휴대폰 본인인증 창에서만 사용할 수 있습니다.", true);
+  } finally {
+    setButtonBusy(elements.applyIdentityNow, false);
   }
 }
 
-function renderDraft() {
-  if (!state.draft) {
-    draftCard.classList.add("hidden");
-    return;
-  }
-
-  draftCard.classList.remove("hidden");
-  draftDescriptor.textContent = state.draft.descriptor || "선택된 필드";
-  draftSelector.textContent = state.draft.selector || "";
-}
-
-function prefillForms() {
-  const defaultPattern = makeWildcardPattern(state.activeTab?.url);
-
-  document.querySelector("#autofill-url-pattern").value = state.draft?.urlPattern || defaultPattern;
-  document.querySelector("#autofill-selector").value = state.draft?.selector || "";
-  document.querySelector("#autofill-label").value = state.draft?.descriptor || "";
-  document.querySelector("#autofill-value").value = "";
-  document.querySelector("#autofill-enabled").checked = true;
-  document.querySelector("#autofill-auto-apply").checked = true;
-
-  document.querySelector("#key-url-pattern").value = state.activeTab?.url?.includes("mail.google.com")
-    ? "*://mail.google.com/*"
-    : defaultPattern;
-  document.querySelector("#key-label").value = "";
-  document.querySelector("#from-key").value = "";
-  document.querySelector("#to-key").value = "";
-  document.querySelector("#key-enabled").checked = true;
-}
-
-function renderAutofillList() {
-  const pageUrl = state.activeTab?.url || "";
-  const rules = state.settings.autofillRules.filter((rule) => matchesUrlPattern(rule.urlPattern, pageUrl));
-
-  if (rules.length === 0) {
-    autofillList.className = "rule-list empty-state";
-    autofillList.textContent = "아직 저장된 규칙이 없습니다.";
-    return;
-  }
-
-  autofillList.className = "rule-list";
-  autofillList.innerHTML = rules.map((rule) => {
-    return `
-      <article class="rule-item">
-        <div class="rule-copy">
-          <strong>${escapeHtml(rule.label || rule.descriptor || rule.selector)}</strong>
-          <span class="small">${escapeHtml(rule.value)}</span>
-          <span class="mono xsmall">${escapeHtml(rule.selector)}</span>
-        </div>
-        <button class="danger" data-rule-type="autofill" data-id="${escapeHtml(rule.id)}" type="button">삭제</button>
-      </article>
-    `;
-  }).join("");
-}
-
-function renderKeyRemapList() {
-  const pageUrl = state.activeTab?.url || "";
-  const rules = state.settings.keyRemapRules.filter((rule) => matchesUrlPattern(rule.urlPattern, pageUrl));
-
-  if (rules.length === 0) {
-    keyRemapList.className = "rule-list empty-state";
-    keyRemapList.textContent = "아직 저장된 리맵 규칙이 없습니다.";
-    return;
-  }
-
-  keyRemapList.className = "rule-list";
-  keyRemapList.innerHTML = rules.map((rule) => {
-    return `
-      <article class="rule-item">
-        <div class="rule-copy">
-          <strong>${escapeHtml(rule.label || `${rule.fromKey} -> ${rule.toKey}`)}</strong>
-          <span class="small">${escapeHtml(rule.fromKey)} -> ${escapeHtml(rule.toKey)}</span>
-          <span class="mono xsmall">${escapeHtml(rule.urlPattern)}</span>
-        </div>
-        <button class="danger" data-rule-type="key-remap" data-id="${escapeHtml(rule.id)}" type="button">삭제</button>
-      </article>
-    `;
-  }).join("");
-}
-
-async function handleStartPicker() {
-  const result = await chrome.runtime.sendMessage({ type: "START_PICKER" });
-
-  if (!result?.ok) {
-    setStatus(result?.error || "필드 선택을 시작하지 못했습니다.", true);
-    return;
-  }
-
-  setStatus("페이지에서 필드를 클릭하세요. 팝업은 닫아도 됩니다.");
-  window.setTimeout(() => window.close(), 450);
-}
-
-async function handleApplyNow() {
-  if (!state.activeTab?.id) {
-    setStatus("활성 탭을 찾지 못했습니다.", true);
-    return;
-  }
-
-  try {
-    const response = await chrome.tabs.sendMessage(state.activeTab.id, { type: "APPLY_AUTOFILL_NOW" });
-    const appliedCount = response?.result?.applied?.length || 0;
-    setStatus(appliedCount > 0 ? `${appliedCount}개 필드에 값을 넣었습니다.` : "적용된 필드가 없습니다.");
-  } catch (error) {
-    setStatus("페이지에 연결하지 못했습니다. 탭을 새로고침한 뒤 다시 시도하세요.", true);
+function handleMatchingRuleClick(event) {
+  if (event.target.closest("[data-manage-rule]")) {
+    openOptionsPage();
   }
 }
 
-async function handleClearDraft() {
-  await chrome.runtime.sendMessage({ type: "CLEAR_DRAFT" });
-  state.draft = null;
-  renderDraft();
-  document.querySelector("#autofill-selector").value = "";
-  document.querySelector("#autofill-label").value = "";
-  setStatus("선택된 필드를 비웠습니다.");
+function openOptionsPage() {
+  chrome.runtime.openOptionsPage().catch((error) => setStatus("전체 관리자를 열지 못했습니다.", true));
 }
 
-async function handleSaveAutofillRule(event) {
-  event.preventDefault();
-
-  const selector = document.querySelector("#autofill-selector").value.trim();
-  const value = document.querySelector("#autofill-value").value;
-
-  if (!selector || !value) {
-    setStatus("selector와 자동입력 값은 꼭 필요합니다.", true);
-    return;
-  }
-
-  const nextRule = {
-    id: createId("autofill"),
-    label: document.querySelector("#autofill-label").value.trim(),
-    urlPattern: document.querySelector("#autofill-url-pattern").value.trim() || makeWildcardPattern(state.activeTab?.url),
-    selector,
-    descriptor: state.draft?.descriptor || document.querySelector("#autofill-label").value.trim(),
-    fieldKind: state.draft?.fieldKind || "input",
-    value,
-    enabled: document.querySelector("#autofill-enabled").checked,
-    autoApply: document.querySelector("#autofill-auto-apply").checked
-  };
-
-  state.settings.autofillRules.unshift(nextRule);
-  await chrome.storage.sync.set({ [SETTINGS_KEY]: state.settings });
-
-  if (state.draft) {
-    await chrome.runtime.sendMessage({ type: "CLEAR_DRAFT" });
-    state.draft = null;
-  }
-
-  render();
-  document.querySelector("#autofill-value").value = "";
-  setStatus("자동입력 규칙을 저장했습니다.");
-}
-
-async function handleSaveKeyRemapRule(event) {
-  event.preventDefault();
-
-  const fromKey = document.querySelector("#from-key").value.trim();
-  const toKey = document.querySelector("#to-key").value.trim();
-
-  if (!fromKey || !toKey) {
-    setStatus("원래 키와 바꿀 키를 모두 입력하세요.", true);
-    return;
-  }
-
-  const nextRule = {
-    id: createId("key"),
-    label: document.querySelector("#key-label").value.trim(),
-    urlPattern: document.querySelector("#key-url-pattern").value.trim() || makeWildcardPattern(state.activeTab?.url),
-    fromKey,
-    toKey,
-    enabled: document.querySelector("#key-enabled").checked
-  };
-
-  state.settings.keyRemapRules.unshift(nextRule);
-  await chrome.storage.sync.set({ [SETTINGS_KEY]: state.settings });
-  render();
-  setStatus("키 리맵 규칙을 저장했습니다.");
-}
-
-async function handleAddGmailPreset() {
-  const alreadyExists = state.settings.keyRemapRules.some((rule) => {
-    return rule.urlPattern === "*://mail.google.com/*"
-      && normalizeChord(rule.fromKey) === "Delete"
-      && normalizeChord(rule.toKey) === "Shift+3";
-  });
-
-  if (alreadyExists) {
-    setStatus("이미 Gmail Delete preset이 있습니다.");
-    return;
-  }
-
-  state.settings.keyRemapRules.unshift({
-    id: "gmail-delete-to-shift-3",
-    label: "Gmail Delete -> Shift+3",
-    urlPattern: "*://mail.google.com/*",
-    fromKey: "Delete",
-    toKey: "Shift+3",
-    enabled: true
-  });
-  await chrome.storage.sync.set({ [SETTINGS_KEY]: state.settings });
-  render();
-  setStatus("Gmail Delete preset을 추가했습니다.");
-}
-
-async function handleRuleListClick(event) {
-  const button = event.target.closest("button[data-id]");
-
-  if (!button) {
-    return;
-  }
-
-  const ruleType = button.dataset.ruleType;
-  const ruleId = button.dataset.id;
-
-  if (ruleType === "autofill") {
-    state.settings.autofillRules = state.settings.autofillRules.filter((rule) => rule.id !== ruleId);
-  }
-
-  if (ruleType === "key-remap") {
-    state.settings.keyRemapRules = state.settings.keyRemapRules.filter((rule) => rule.id !== ruleId);
-  }
-
-  await chrome.storage.sync.set({ [SETTINGS_KEY]: state.settings });
-  render();
-  setStatus("규칙을 삭제했습니다.");
+function setButtonBusy(button, busy) {
+  button.disabled = busy;
+  button.setAttribute("aria-busy", String(busy));
 }
 
 function setStatus(message, isError = false) {
-  status.textContent = message;
-  status.style.color = isError ? "#b42318" : "";
+  elements.status.textContent = message;
+  elements.status.classList.toggle("error", isError);
 }
 
 function normalizeSettings(stored) {
@@ -388,65 +418,27 @@ function matchesUrlPattern(pattern, url) {
     return true;
   }
 
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+  const escaped = String(pattern)
+    .replace(/[|\\{}()[\]^$+?.]/g, "\\$&")
     .replace(/\*/g, ".*");
 
-  return new RegExp(`^${escaped}$`, "i").test(url || "");
+  return new RegExp("^" + escaped + "$", "i").test(url || "");
 }
 
-function makeWildcardPattern(url) {
-  if (!url) {
-    return "*://*/*";
-  }
-
-  try {
-    const parsed = new URL(url);
-    return `*://${parsed.host}/*`;
-  } catch (error) {
-    return "*://*/*";
-  }
+function isSupportedPage(url) {
+  return /^https?:\/\//i.test(String(url || ""));
 }
 
-function createId(prefix) {
-  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-}
-
-function normalizeChord(input) {
-  const rawTokens = String(input || "")
-    .split("+")
-    .map((token) => token.trim())
-    .filter(Boolean);
-  const result = [];
-  let base = "";
-
-  rawTokens.forEach((token) => {
-    const lowered = token.toLowerCase();
-
-    if (lowered === "ctrl" || lowered === "control") {
-      result.push("Ctrl");
-      return;
-    }
-
-    if (lowered === "alt" || lowered === "option") {
-      result.push("Alt");
-      return;
-    }
-
-    if (lowered === "shift") {
-      result.push("Shift");
-      return;
-    }
-
-    if (lowered === "meta" || lowered === "cmd" || lowered === "command" || lowered === "win") {
-      result.push("Meta");
-      return;
-    }
-
-    base = token.length === 1 && /[a-z]/i.test(token) ? token.toUpperCase() : token;
-  });
-
-  return [...result, base].filter(Boolean).join("+");
+function formatCarrier(value) {
+  const labels = {
+    SKT: "SKT",
+    KT: "KT",
+    LGU: "LG U+",
+    SKT_MVNO: "SKT 알뜰폰",
+    KT_MVNO: "KT 알뜰폰",
+    LGU_MVNO: "LG U+ 알뜰폰"
+  };
+  return labels[value] || value || "-";
 }
 
 function escapeHtml(value) {
@@ -454,6 +446,6 @@ function escapeHtml(value) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
+    .replace(/\"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }

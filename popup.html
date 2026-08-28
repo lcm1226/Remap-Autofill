@@ -8,156 +8,105 @@
 </head>
 <body>
   <main class="app">
-    <header class="hero">
-      <p class="eyebrow">Remap Key &amp; Advanced AutoFill</p>
-      <h1>페이지별 자동입력과 키 리맵</h1>
-      <p class="intro">입력칸과 드롭다운은 직접 집어서 저장하고, 키는 URL 조건에 따라 다시 매핑합니다.</p>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Automation</p>
+        <h1>Key Remap &amp; Autofill</h1>
+      </div>
+      <span id="connection-status" class="status-chip">연결됨</span>
     </header>
 
-    <section class="panel panel-compact">
-      <div class="stack">
-        <div>
-          <p class="section-label">현재 탭</p>
-          <p id="active-tab-url" class="mono small">탭 정보를 불러오는 중...</p>
+    <nav class="mode-tabs" role="tablist" aria-label="팝업 화면 선택">
+      <button id="tab-current" class="mode-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="current-tab-view">현재 탭</button>
+      <button id="tab-identity" class="mode-tab" type="button" role="tab" aria-selected="false" aria-controls="identity-view">본인인증</button>
+    </nav>
+
+    <section id="current-tab-view" class="view-stack" role="tabpanel" aria-labelledby="tab-current">
+      <section class="panel current-site-card">
+        <div class="panel-heading">
+          <div>
+            <p class="section-label">현재 사이트</p>
+            <h2 id="active-tab-host">탭 정보를 불러오는 중...</h2>
+          </div>
+          <span id="active-tab-support" class="status-chip neutral">확인 중</span>
         </div>
-        <div>
-          <button id="start-picker" class="secondary" type="button">필드 선택 시작</button>
-          <p class="hint-text">단축키 `Ctrl+Shift+Y`로도 시작할 수 있습니다.</p>
+
+        <p id="active-tab-url" class="url-text">탭 정보를 불러오는 중...</p>
+
+        <div class="actions">
+          <button id="start-picker" class="primary" type="button">필드 선택</button>
+          <button id="apply-now" class="secondary" type="button">저장 규칙 적용</button>
         </div>
+
+        <p class="hint-text">Ctrl+Shift+Y로 필드 선택을 바로 시작할 수 있습니다.</p>
+
         <div id="draft-card" class="draft-card hidden">
-          <p class="section-label">방금 선택한 필드</p>
-          <p id="draft-descriptor" class="small"></p>
-          <p id="draft-selector" class="mono xsmall"></p>
+          <div>
+            <p class="section-label">선택한 필드</p>
+            <p id="draft-descriptor" class="card-title"></p>
+            <p id="draft-selector" class="mono xsmall"></p>
+          </div>
+          <div class="draft-actions">
+            <button id="continue-draft" class="primary compact" type="button">전체 관리자에서 계속</button>
+            <button id="clear-draft" class="ghost compact" type="button">비우기</button>
+          </div>
         </div>
-      </div>
+      </section>
+
+      <section class="panel matching-panel">
+        <div class="panel-heading">
+          <h2>이 탭에 적용 중</h2>
+          <span id="matching-count" class="status-chip">0개</span>
+        </div>
+        <div id="matching-rule-list" class="rule-list"></div>
+        <p id="matching-rule-note" class="hint-text"></p>
+      </section>
+
+      <section class="identity-summary">
+        <div>
+          <p class="section-label">본인인증 정보</p>
+          <p id="identity-summary-name" class="card-title">저장된 정보 없음</p>
+          <p id="identity-summary-count" class="small">자동 입력 프로필 · 저장 0개</p>
+        </div>
+        <button id="open-identity-tab" class="secondary" type="button">관리</button>
+      </section>
     </section>
 
-    <section class="panel panel-compact">
-      <div class="panel-heading">
-        <div>
-          <p class="section-label">본인인증 정보 채우기</p>
-          <h2>선택한 정보 자동 입력</h2>
+    <section id="identity-view" class="view-stack hidden" role="tabpanel" aria-labelledby="tab-identity">
+      <section class="panel identity-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="section-label">본인인증 정보</p>
+            <h2>선택한 정보 자동 입력</h2>
+          </div>
+          <span id="identity-profile-count" class="status-chip neutral">0개</span>
         </div>
-      </div>
-      <div class="identity-quick-actions">
+
         <label class="field">
           <span>사용할 정보</span>
           <select id="identity-active-profile">
             <option value="">저장된 정보 없음</option>
           </select>
         </label>
+
+        <div class="identity-profile-preview">
+          <p id="identity-profile-name" class="card-title">저장된 정보 없음</p>
+          <p id="identity-profile-meta" class="small">옵션에서 본인인증 정보를 먼저 저장하세요.</p>
+        </div>
+
         <div class="actions">
-          <button id="apply-identity-now" class="primary" type="button">현재 인증창에 다시 채우기</button>
-          <button id="manage-identity" class="secondary" type="button">본인인증 정보 관리</button>
+          <button id="apply-identity-now" class="primary" type="button">현재 인증창에 채우기</button>
+          <button id="manage-identity" class="secondary" type="button">정보 관리</button>
         </div>
-      </div>
-      <p class="hint-text">저장된 정보 중 선택한 하나를 인증창이 열릴 때 자동 입력합니다. 위 버튼은 입력이 누락됐을 때 다시 시도하는 용도입니다. 약관 동의, 인증번호 요청·입력, 최종 확인은 직접 진행해야 합니다.</p>
+
+        <p class="hint-text">지원 인증창의 빈 입력란만 채웁니다. 약관 동의, 인증 요청, CAPTCHA, OTP, 최종 제출은 직접 진행해야 합니다.</p>
+      </section>
     </section>
 
-    <section class="panel">
-      <div class="panel-heading">
-        <div>
-          <p class="section-label">자동입력 빠른 저장</p>
-          <h2>Selector 기반 입력칸/드롭다운</h2>
-        </div>
-        <button id="apply-now" class="secondary" type="button">저장된 규칙 지금 적용</button>
-      </div>
-
-      <form id="autofill-form" class="form-grid">
-        <label class="field">
-          <span>URL 패턴</span>
-          <input id="autofill-url-pattern" type="text" placeholder="예: *://kr.koreanair.com/*">
-        </label>
-
-        <label class="field">
-          <span>필드 이름</span>
-          <input id="autofill-label" type="text" placeholder="예: 탑승객 이름">
-        </label>
-
-        <label class="field field-wide">
-          <span>선택된 selector</span>
-          <input id="autofill-selector" type="text" placeholder="필드를 선택하면 자동으로 채워집니다.">
-        </label>
-
-        <label class="field field-wide">
-          <span>자동입력 값</span>
-          <textarea id="autofill-value" rows="3" placeholder="예: 이충민"></textarea>
-        </label>
-
-        <label class="toggle">
-          <input id="autofill-enabled" type="checkbox" checked>
-          <span>이 규칙 활성화</span>
-        </label>
-
-        <label class="toggle">
-          <input id="autofill-auto-apply" type="checkbox" checked>
-          <span>페이지 열 때 자동 적용</span>
-        </label>
-
-        <div class="actions field-wide">
-          <button class="primary" type="submit">자동입력 규칙 저장</button>
-          <button id="clear-draft" class="ghost" type="button">선택 필드 비우기</button>
-        </div>
-      </form>
-
-      <div class="list-block">
-        <p class="section-label">현재 탭과 맞는 자동입력 규칙</p>
-        <div id="autofill-list" class="rule-list empty-state">아직 저장된 규칙이 없습니다.</div>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-heading">
-        <div>
-          <p class="section-label">키 리맵</p>
-          <h2>URL 조건별 단축키 치환</h2>
-        </div>
-        <button id="add-gmail-preset" class="secondary" type="button">Gmail Delete preset 추가</button>
-      </div>
-
-      <form id="key-remap-form" class="form-grid">
-        <label class="field">
-          <span>URL 패턴</span>
-          <input id="key-url-pattern" type="text" placeholder="예: *://mail.google.com/*">
-        </label>
-
-        <label class="field">
-          <span>규칙 이름</span>
-          <input id="key-label" type="text" placeholder="예: Gmail 삭제 키">
-        </label>
-
-        <label class="field">
-          <span>원래 키</span>
-          <input id="from-key" type="text" placeholder="예: Delete">
-        </label>
-
-        <label class="field">
-          <span>바꿀 키</span>
-          <input id="to-key" type="text" placeholder="예: Shift+3">
-        </label>
-
-        <label class="toggle field-wide">
-          <input id="key-enabled" type="checkbox" checked>
-          <span>이 키 리맵 활성화</span>
-        </label>
-
-        <div class="actions field-wide">
-          <button class="primary" type="submit">키 리맵 저장</button>
-        </div>
-      </form>
-
-      <div class="list-block">
-        <p class="section-label">현재 탭과 맞는 키 리맵 규칙</p>
-        <div id="key-remap-list" class="rule-list empty-state">아직 저장된 리맵 규칙이 없습니다.</div>
-      </div>
-    </section>
-
-    <section class="panel panel-compact">
-      <div class="actions">
-        <button id="open-options" class="secondary" type="button">전체 관리자 열기</button>
-        <p id="status" class="status"></p>
-      </div>
-    </section>
+    <footer class="popup-footer">
+      <p id="status" class="status" aria-live="polite"></p>
+      <button id="open-options" class="primary" type="button">전체 관리자</button>
+    </footer>
   </main>
 
   <script src="identity-profile.js"></script>

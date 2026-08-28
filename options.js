@@ -1,10 +1,14 @@
 const SETTINGS_KEY = "remapKeyAdvancedAutoFillSettings";
 const DRAFT_KEY = "remapKeyAdvancedAutoFillDraft";
+const THEME_KEY = "remapKeyAdvancedAutoFillTheme";
 const OPEN_SIGNAL_DEFAULT_SERVICE_BASE_URL = "https://keyremap-gmail-open-signal.phantom-cinnamon-008.workers.dev";
+const systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
 const state = {
   settings: getDefaultSettings(),
   draft: null,
+  theme: systemThemeQuery.matches ? "dark" : "light",
+  themePreference: null,
   identity: {
     config: IdentityAutofillCore.getDefaultConfig(),
     profiles: []
@@ -30,6 +34,9 @@ const identityProfileList = document.querySelector("#identity-profile-list");
 const identityProfileStatus = document.querySelector("#identity-profile-status");
 const identityTransferStatus = document.querySelector("#identity-transfer-status");
 const identityProfileForm = document.querySelector("#identity-profile-form");
+const saveState = document.querySelector("#save-state");
+const themeToggle = document.querySelector("#theme-toggle");
+let activeSettingsView = "overview";
 const identityValidatedFields = [
   "identity-name",
   "identity-phone",
@@ -39,7 +46,17 @@ const identityValidatedFields = [
   "identity-auth-method"
 ].map((id) => document.querySelector(`#${id}`));
 
-document.querySelector("#refresh").addEventListener("click", () => init().catch(handleError));
+document.querySelector("#refresh").addEventListener("click", async () => {
+  try {
+    await init();
+    setStatus("최신 저장 상태를 불러왔습니다.");
+  } catch (error) {
+    handleError(error);
+  }
+});
+themeToggle.addEventListener("click", handleThemeToggle);
+systemThemeQuery.addEventListener?.("change", handleSystemThemeChange);
+document.addEventListener("click", handleViewNavigation);
 document.querySelector("#use-draft").addEventListener("click", handleUseDraft);
 document.querySelector("#clear-draft").addEventListener("click", handleClearDraft);
 document.querySelector("#autofill-form").addEventListener("submit", handleSaveAutofillRule);
@@ -80,13 +97,15 @@ init().catch(handleError);
 async function init() {
   const [synced, local, openSignalResponse, identityResponse] = await Promise.all([
     chrome.storage.sync.get(SETTINGS_KEY),
-    chrome.storage.local.get(DRAFT_KEY),
+    chrome.storage.local.get([DRAFT_KEY, THEME_KEY]),
     chrome.runtime.sendMessage({ type: "OPEN_SIGNAL_GET_STATE" }),
     chrome.runtime.sendMessage({ type: "IDENTITY_GET_STATE" })
   ]);
 
   state.settings = normalizeSettings(synced[SETTINGS_KEY]);
   state.draft = local[DRAFT_KEY] || null;
+  state.themePreference = normalizeTheme(local[THEME_KEY]);
+  applyOptionsTheme(state.themePreference || getSystemTheme());
   if (openSignalResponse?.ok) {
     state.openSignal = {
       config: openSignalResponse.config,
@@ -100,6 +119,48 @@ async function init() {
     };
   }
   render();
+
+  if (state.draft && activeSettingsView === "overview") {
+    selectSettingsView("autofill");
+  }
+}
+
+async function handleThemeToggle() {
+  const nextTheme = state.theme === "dark" ? "light" : "dark";
+  state.themePreference = nextTheme;
+  applyOptionsTheme(nextTheme);
+
+  try {
+    await chrome.storage.local.set({ [THEME_KEY]: nextTheme });
+    setStatus(nextTheme === "dark" ? "다크 모드를 저장했습니다." : "라이트 모드를 저장했습니다.");
+  } catch (error) {
+    handleError(error);
+  }
+}
+
+function handleSystemThemeChange() {
+  if (!state.themePreference) {
+    applyOptionsTheme(getSystemTheme());
+  }
+}
+
+function applyOptionsTheme(theme) {
+  const resolvedTheme = normalizeTheme(theme) || "light";
+  const isDark = resolvedTheme === "dark";
+  state.theme = resolvedTheme;
+  document.documentElement.dataset.theme = resolvedTheme;
+  themeToggle.textContent = isDark ? "LIGHT" : "DARK";
+  themeToggle.className = (isDark ? "primary" : "ghost") + " theme-toggle";
+  themeToggle.setAttribute("aria-label", isDark ? "라이트 모드로 전환" : "다크 모드로 전환");
+  themeToggle.setAttribute("aria-pressed", String(isDark));
+}
+
+function getSystemTheme() {
+  return systemThemeQuery.matches ? "dark" : "light";
+}
+
+function normalizeTheme(value) {
+  return value === "dark" || value === "light" ? value : null;
 }
 
 function render() {
@@ -108,6 +169,144 @@ function render() {
   renderKeyRules();
   renderIdentityProfiles();
   renderOpenSignals();
+  renderOverview();
+}
+
+function handleViewNavigation(event) {
+  const button = event.target.closest("[data-view-target]");
+
+  if (!button) {
+    return;
+  }
+
+  if (button.dataset.resetForm === "autofill") {
+    resetAutofillForm();
+  }
+
+  if (button.dataset.resetForm === "identity") {
+    resetIdentityProfileForm();
+  }
+
+  selectSettingsView(button.dataset.viewTarget, button.dataset.focusTarget);
+}
+
+function selectSettingsView(viewName, focusTargetId = "") {
+  const targetView = document.querySelector(`[data-settings-view="${viewName}"]`);
+
+  if (!targetView) {
+    return;
+  }
+
+  activeSettingsView = viewName;
+  document.querySelectorAll("[data-settings-view]").forEach((view) => {
+    view.classList.toggle("hidden", view !== targetView);
+  });
+  document.querySelectorAll("#settings-nav [data-view-target]").forEach((button) => {
+    const active = button.dataset.viewTarget === viewName;
+    button.classList.toggle("is-active", active);
+    active ? button.setAttribute("aria-current", "page") : button.removeAttribute("aria-current");
+  });
+
+  targetView.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  if (focusTargetId) {
+    window.setTimeout(() => {
+      const focusTarget = document.getElementById(focusTargetId);
+
+      if (!focusTarget) {
+        return;
+      }
+
+      focusTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+      focusTarget.focus?.({ preventScroll: true });
+    }, 120);
+  }
+}
+
+function renderOverview() {
+  const enabledAutofillRules = state.settings.autofillRules.filter((rule) => rule.enabled !== false);
+  const enabledKeyRules = state.settings.keyRemapRules.filter((rule) => rule.enabled !== false);
+  const activeProfile = state.identity.profiles.find((profile) => {
+    return profile.id === state.identity.config.activeProfileId;
+  }) || null;
+  const gmailEnabled = state.openSignal.config.enabled === true
+    && state.openSignal.config.consentAccepted === true;
+  const totalSignals = state.openSignal.history.reduce((total, track) => {
+    return total + Number(track.requestCount || 0);
+  }, 0);
+
+  document.querySelector("#overview-autofill-count").textContent = `${enabledAutofillRules.length}개`;
+  document.querySelector("#overview-autofill-detail").textContent = enabledAutofillRules.length
+    ? "지원 페이지에서 활성 규칙 적용"
+    : "활성화된 자동 입력 규칙 없음";
+  document.querySelector("#overview-key-count").textContent = `${enabledKeyRules.length}개`;
+  document.querySelector("#overview-key-detail").textContent = enabledKeyRules.length
+    ? "사이트별 키 변환 활성화"
+    : "활성화된 키 바꾸기 규칙 없음";
+  document.querySelector("#overview-identity-count").textContent = `정보 ${state.identity.profiles.length}개`;
+  document.querySelector("#overview-identity-name").textContent = activeProfile?.label
+    || activeProfile?.name
+    || "저장된 정보 없음";
+  document.querySelector("#overview-identity-active").textContent = activeProfile ? "자동 입력에 사용" : "미설정";
+  document.querySelector("#overview-identity-active").className = activeProfile
+    ? "status-badge"
+    : "status-badge neutral";
+  document.querySelector("#overview-identity-meta").textContent = activeProfile
+    ? [
+      `${activeProfile.name.slice(0, 1)}**`,
+      IdentityAutofillCore.maskPhone(activeProfile.phone),
+      formatCarrier(activeProfile.carrier),
+      activeProfile.authMethod === "PASS" ? "PASS 앱" : "SMS"
+    ].join(" · ")
+    : "본인인증 정보를 먼저 저장하세요.";
+  document.querySelector("#overview-gmail-status").textContent = gmailEnabled ? "기능 켜짐" : "기능 꺼짐";
+  document.querySelector("#overview-gmail-status").className = gmailEnabled
+    ? "status-badge"
+    : "status-badge neutral";
+  document.querySelector("#overview-gmail-summary").textContent = state.openSignal.history.length
+    ? `${state.openSignal.history.length}개 기록 · 열람 신호 ${totalSignals}회`
+    : "아직 추적한 메일이 없습니다.";
+
+  renderOverviewRules([
+    ...enabledKeyRules.map((rule) => ({ ...rule, ruleType: "key-remap" })),
+    ...enabledAutofillRules.map((rule) => ({ ...rule, ruleType: "autofill" }))
+  ]);
+}
+
+function renderOverviewRules(rules) {
+  const list = document.querySelector("#overview-active-rules");
+
+  if (!rules.length) {
+    list.className = "overview-rule-list empty-state";
+    list.textContent = "활성화된 규칙이 없습니다.";
+    return;
+  }
+
+  list.className = "overview-rule-list";
+  list.innerHTML = rules.slice(0, 4).map((rule) => {
+    const keyRule = rule.ruleType === "key-remap";
+    const title = rule.label || rule.descriptor || (keyRule
+      ? `${rule.fromKey} → ${rule.toKey}`
+      : rule.selector);
+    const meta = keyRule
+      ? `${rule.fromKey} → ${rule.toKey} · ${rule.urlPattern || "*://*/*"}`
+      : `${rule.selector} · ${rule.autoApply === false ? "직접 적용" : "페이지가 열리면 적용"}`;
+    const targetView = keyRule ? "key-remap" : "autofill";
+    const focusTarget = keyRule ? "key-remap-list" : "autofill-list";
+
+    return `
+      <article class="overview-rule-card">
+        <div class="overview-rule-copy">
+          <strong class="card-title">${escapeHtml(title)}</strong>
+          <span class="small">${escapeHtml(meta)}</span>
+        </div>
+        <div class="overview-rule-actions">
+          <span class="status-badge">${keyRule ? "키 바꾸기" : "자동 입력"}</span>
+          <button class="ghost" type="button" data-view-target="${targetView}" data-focus-target="${focusTarget}">관리</button>
+        </div>
+      </article>
+    `;
+  }).join("");
 }
 
 function renderIdentityProfiles() {
@@ -215,6 +414,7 @@ async function handleSaveIdentityProfile(event) {
   };
   resetIdentityProfileForm();
   renderIdentityProfiles();
+  renderOverview();
   setIdentityProfileStatus("본인인증 정보를 저장했습니다.");
   setStatus("본인인증 정보를 이 기기에 저장했습니다.");
 }
@@ -267,6 +467,7 @@ async function handleIdentityProfileListClick(event) {
     profiles: response.profiles
   };
   renderIdentityProfiles();
+  renderOverview();
   setStatus(button.dataset.identityAction === "delete" ? "저장된 본인인증 정보를 삭제했습니다." : "사용할 본인인증 정보를 변경했습니다.");
 }
 
@@ -489,6 +690,7 @@ async function handleSaveOpenSignalConfig(event) {
     history: response.history
   };
   renderOpenSignals();
+  renderOverview();
   setStatus("Gmail 열람 신호 설정을 저장했습니다.");
 }
 
@@ -506,6 +708,7 @@ async function handleRefreshOpenSignals() {
     history: response.history
   };
   renderOpenSignals();
+  renderOverview();
   setStatus("열람 신호 상태를 새로고침했습니다.");
 }
 
@@ -541,6 +744,7 @@ async function handleOpenSignalHistoryClick(event) {
   }
 
   renderOpenSignals();
+  renderOverview();
   setStatus(type === "OPEN_SIGNAL_DELETE" ? "열람 신호 기록을 삭제했습니다." : "열람 신호를 조회했습니다.");
 }
 
@@ -829,6 +1033,7 @@ async function handleImportIdentityProfiles() {
     };
     resetIdentityProfileForm();
     renderIdentityProfiles();
+    renderOverview();
     setIdentityTransferStatus("본인인증 정보를 가져왔습니다.");
     setStatus("암호화된 본인인증 정보를 가져와 현재 저장 정보를 교체했습니다.");
   } catch (error) {
@@ -1004,6 +1209,8 @@ function upsertRule(list, nextRule) {
 function setStatus(message, isError = false) {
   status.textContent = message;
   status.style.color = isError ? "#b42318" : "";
+  saveState.textContent = isError ? "확인 필요" : "변경사항 저장됨";
+  saveState.className = isError ? "status-badge warning" : "status-badge";
 }
 
 function setIdentityProfileStatus(message, isError = false) {

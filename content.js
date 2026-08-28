@@ -78,6 +78,11 @@ let syntheticDispatchDepth = 0;
 let autoApplyMutationTimer = null;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "GET_PAGE_THEME") {
+    sendResponse({ ok: true, ...detectPageTheme() });
+    return;
+  }
+
   if (message?.type === "START_PICKER") {
     startPicker();
     sendResponse({ ok: true });
@@ -91,6 +96,139 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 });
+
+function detectPageTheme() {
+  const explicitTheme = detectExplicitPageTheme();
+
+  if (explicitTheme) {
+    return explicitTheme;
+  }
+
+  const backgroundTheme = detectBackgroundTheme();
+  return backgroundTheme
+    ? { theme: backgroundTheme, source: "background" }
+    : { theme: null, source: "unknown" };
+}
+
+function detectExplicitPageTheme() {
+  const roots = [document.documentElement, document.body].filter(Boolean);
+
+  for (const root of roots) {
+    const theme = parseThemeToken([
+      root.getAttribute?.("data-theme"),
+      root.getAttribute?.("data-color-scheme"),
+      root.getAttribute?.("theme"),
+      root.className
+    ].filter(Boolean).join(" "));
+
+    if (theme) {
+      return { theme, source: "page-attribute" };
+    }
+  }
+
+  const colorSchemeMeta = document.querySelector('meta[name="color-scheme"], meta[name="supported-color-schemes"]');
+  const metaTheme = parseSingleColorScheme(colorSchemeMeta?.content);
+
+  if (metaTheme) {
+    return { theme: metaTheme, source: "color-scheme" };
+  }
+
+  for (const root of roots) {
+    const computedTheme = parseSingleColorScheme(window.getComputedStyle(root).colorScheme);
+
+    if (computedTheme) {
+      return { theme: computedTheme, source: "color-scheme" };
+    }
+  }
+
+  const themeColor = document.querySelector('meta[name="theme-color"]')?.content;
+  const themeColorMode = getColorTheme(themeColor);
+  return themeColorMode ? { theme: themeColorMode, source: "theme-color" } : null;
+}
+
+function detectBackgroundTheme() {
+  const roots = [document.body, document.documentElement].filter(Boolean);
+
+  for (const root of roots) {
+    const theme = getColorTheme(window.getComputedStyle(root).backgroundColor);
+
+    if (theme) {
+      return theme;
+    }
+  }
+
+  return null;
+}
+
+function parseThemeToken(value) {
+  const tokens = String(value || "")
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+  const hasDark = tokens.some((token) => token === "dark" || token === "night");
+  const hasLight = tokens.some((token) => token === "light" || token === "day");
+
+  if (hasDark !== hasLight) {
+    return hasDark ? "dark" : "light";
+  }
+
+  return null;
+}
+
+function parseSingleColorScheme(value) {
+  const schemes = String(value || "").toLowerCase().match(/\b(?:dark|light)\b/g) || [];
+  return new Set(schemes).size === 1 ? schemes[0] : null;
+}
+
+function getColorTheme(value) {
+  const rgba = parseCssColor(value);
+
+  if (!rgba || rgba.a < 0.65) {
+    return null;
+  }
+
+  const luminance = getRelativeLuminance(rgba);
+
+  if (luminance <= 0.42) {
+    return "dark";
+  }
+
+  if (luminance >= 0.58) {
+    return "light";
+  }
+
+  return null;
+}
+
+function parseCssColor(value) {
+  const input = String(value || "").trim();
+  const hex = input.match(/^#([\da-f]{3}|[\da-f]{6})$/i);
+
+  if (hex) {
+    const raw = hex[1].length === 3
+      ? hex[1].split("").map((character) => character + character).join("")
+      : hex[1];
+    return {
+      r: Number.parseInt(raw.slice(0, 2), 16),
+      g: Number.parseInt(raw.slice(2, 4), 16),
+      b: Number.parseInt(raw.slice(4, 6), 16),
+      a: 1
+    };
+  }
+
+  const rgb = input.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i);
+  return rgb ? { r: Number(rgb[1]), g: Number(rgb[2]), b: Number(rgb[3]), a: rgb[4] === undefined ? 1 : Number(rgb[4]) } : null;
+}
+
+function getRelativeLuminance({ r, g, b }) {
+  const channels = [r, g, b].map((channel) => {
+    const normalized = Math.max(0, Math.min(255, channel)) / 255;
+    return normalized <= 0.04045
+      ? normalized / 12.92
+      : ((normalized + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "sync" || !changes[SETTINGS_KEY]) {
