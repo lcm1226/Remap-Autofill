@@ -244,3 +244,12 @@ test("popup dark theme and content-script detection stay locally implemented", (
   assert.match(contentSource, /function detectPageTheme\(\)/);
   assert.match(contentSource, /getComputedStyle\(root\)\.backgroundColor/);
 });
+
+test("current-site guidance stays inside its card with extra separation before matching rules", () => {
+  assert.match(
+    html,
+    /class="panel current-site-card"[\s\S]*?Ctrl\+Shift\+Y로 필드 선택을 바로 시작할 수 있습니다\.[\s\S]*?<\/section>\s*<section class="panel matching-panel"/
+  );
+  assert.match(styles, /\.current-site-card\s*\{[^}]*height:\s*max-content;[^}]*overflow:\s*hidden;/s);
+  assert.match(styles, /\.current-site-card \+ \.matching-panel\s*\{[^}]*margin-top:\s*4px;/s);
+});

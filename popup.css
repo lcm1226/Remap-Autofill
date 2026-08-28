@@ -266,7 +266,20 @@ h2 {
 }
 
 .current-site-card {
-  min-height: 186px;
+  min-height: 0;
+  height: max-content;
+  align-content: start;
+  overflow: hidden;
+}
+
+.current-site-card > .hint-text {
+  display: block;
+  min-height: 18px;
+  margin-top: 2px;
+}
+
+.current-site-card + .matching-panel {
+  margin-top: 4px;
 }
 
 .url-text {
